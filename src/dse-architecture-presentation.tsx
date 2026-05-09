@@ -1261,12 +1261,450 @@ function TabRoadmap() {
   );
 }
 
+// ── Tab 17: End-to-End Summary ────────────────────────────────────────────────
+function TabSummary() {
+  const haRows: [string, string, string][] = [
+    [
+      'Application Services',
+      'Kubernetes pods with configurable replica count. Readiness/liveness probes gate traffic. Failed pods are restarted or rescheduled automatically. Linkerd mTLS secures east-west traffic. Services can be scaled horizontally.',
+      'Confirmed — replica count per service not fully set; HPA not confirmed. Recommend setting minimum 2 replicas per critical service, configuring HPA, and adding PodDisruptionBudgets.',
+    ],
+    [
+      'Edge / Ingress Layer',
+      'External nginx L4 LB (2 VMs: 192.168.2.67, 192.168.2.68) distributes traffic to RKE2 worker NodePorts. RKE2 Ingress NGINX routes by host/path. Multiple worker nodes reduce single-node dependency.',
+      'Confirmed — 2 nginx LB VMs in production. Ingress NGINX is mesh-injected via Linkerd. Anti-affinity rules for Ingress NGINX pods not confirmed from workspace.',
+    ],
+    [
+      'RKE2 Kubernetes Control Plane',
+      '3 master nodes (192.168.2.60, 192.168.2.62, 192.168.2.63) provide etcd quorum and HA control plane. 3 worker nodes run application workloads. Workers are taint-separated from masters.',
+      'Confirmed — 3-master HA cluster. etcd quorum requires at least 2/3 masters healthy. Recommend confirming etcd backup schedule and restore procedures.',
+    ],
+    [
+      'Harbor Container Registry',
+      'Single VM at 192.168.2.80. Stores all production container images. Used by Helm deployments for image pulls and by Cosign for signature verification.',
+      'HA not confirmed from workspace. A single Harbor VM is a deployment dependency. Recommend replicating Harbor to a secondary VM or configuring Harbor with shared storage (S3/NFS) and a standby instance. Until then, maintain a local image cache on worker nodes and ensure Harbor backups are automated.',
+    ],
+    [
+      'Apache Kafka (3 brokers)',
+      '3 brokers at 192.168.2.77–79. Supports partitioned topics across brokers. Consumer groups provide load balancing and failover. Supports order lifecycle, FIX execution, GePG payments, onboarding, and notification events.',
+      'Broker count confirmed. Topic replication factor, min ISR, and partition strategy not confirmed from workspace. Recommend replication factor 3, min ISR 2, and validating topic configuration for all critical topics before production launch.',
+    ],
+    [
+      'Redis (3 VMs)',
+      '3 Redis VMs at 192.168.2.91, 192.168.2.75, 192.168.2.76. Used for gateway rate limiting, session/token cache, market state, order status matrix cache, and OMS dispatch gates.',
+      'Redis Sentinel or Redis Cluster HA mode not confirmed from workspace. 3 VMs exist but without Sentinel/Cluster config, a single-node failure causes service degradation across rate limiting, caching, and OMS. Recommend configuring Redis Sentinel (1 primary, 2 replicas, 3 Sentinel processes) immediately.',
+    ],
+    [
+      'PostgreSQL (2 VMs)',
+      '2 VMs at 192.168.2.71–72. Each service owns its own database. No shared schemas. Flyway manages all schema migrations (except Onboarding and NIDA — confirmed gap).',
+      'Primary/standby streaming replication, Patroni, or repmgr not confirmed from workspace. A single-node PostgreSQL failure would take down all services whose database is on that node. Recommend confirming streaming replication, automated failover (Patroni or repmgr), and regular restore testing.',
+    ],
+    [
+      'Longhorn Persistent Volumes',
+      'Longhorn v1.11.0 provides Kubernetes-native block storage for stateful workloads. Volumes are provisioned per PVC and mounted across pods.',
+      'Longhorn volume replica count and backup target not confirmed from workspace. Recommend setting replica count ≥ 2 per volume, configuring a backup target (S3 or NFS), and running periodic restore tests.',
+    ],
+    [
+      'Observability Stack',
+      'ELK 8.11.3: 2-node Elasticsearch, 2× Logstash (load-balanced — confirmed HA), Kibana. Prometheus + Grafana deployed in-cluster. Alertmanager sends Slack + SMTP alerts. AKHQ monitors Kafka.',
+      'ELK Logstash HA confirmed. Elasticsearch 2-node cluster confirmed. Prometheus/Grafana single-instance HA not confirmed from workspace. Recommend setting Grafana and Prometheus replicas ≥ 2 and configuring Prometheus remote write or Thanos for metric durability.',
+    ],
+  ];
+
+  const strengthItems = [
+    'Layered microservices architecture — clear separation of client, BFF, ingress, gateway, platform, and domain layers',
+    'Database-per-service ownership — no shared schemas, independent Flyway migrations',
+    'IAM as sole OAuth2 Authorization Server — consistent JWT issuance and JWKS validation',
+    'Linkerd mTLS — transparent east-west encryption with zero application code changes',
+    'Kafka event-driven order lifecycle — fully asynchronous, horizontally scalable',
+    'Cosign image signing + verification — supply chain security on every deployment',
+    'Human approval gates (UAT + Prod) — regulated deployment control',
+    'Branch governance (dma-dev → dma-uat → main) — controlled promotion order',
+    'Dual audit databases — immutable write-only audit trail for regulated services',
+    'Isolated Jenkins controllers — dev/UAT and prod builds on separate infrastructure',
+    'Automatic Helm rollback — failed deployments revert safely without manual intervention',
+    'Single reusable Helm chart — consistent, auditable, parameterized deployment for all 38+ releases',
+    'ELK + Prometheus/Grafana + Alertmanager — full log, metrics, and alert pipeline in production',
+  ];
+
+  const gapItems = [
+    ['Replica count per critical service', 'Set minimum 2 replicas; configure HPA based on k6 load test data'],
+    ['PodDisruptionBudgets', 'Prevent all replicas from being evicted simultaneously during node drain'],
+    ['Pod anti-affinity rules', 'Spread replicas across worker nodes to prevent co-location failures'],
+    ['Kafka topic replication + min ISR', 'Validate replication factor 3, min ISR 2 for all critical topics'],
+    ['Redis Sentinel or Redis Cluster', 'Configure automated Redis failover before production launch'],
+    ['PostgreSQL automated failover', 'Confirm streaming replication and Patroni/repmgr failover process'],
+    ['Harbor HA', 'Configure secondary Harbor or shared S3 storage for registry resilience'],
+    ['Longhorn replica count + backup', 'Set replica count ≥ 2 and configure a backup target with restore testing'],
+    ['Distributed tracing', 'Deploy OpenTelemetry collector + Grafana Tempo for end-to-end trace visibility'],
+    ['Disaster recovery runbook', 'Document and test recovery procedures for Kafka, PostgreSQL, Redis, and Registry'],
+    ['SAST + container vulnerability scanning', 'Integrate Trivy into every Jenkins build pipeline before production'],
+    ['K8s NetworkPolicy', 'Add NetworkPolicy to all prod-* namespaces to enforce pod-level traffic restrictions'],
+    ['trading-core JWT gate', 'Remove permitAll() from SecurityConfig.java — currently an open reference data endpoint'],
+    ['NIDA authentication', 'Add OAuth2 resource server dependency to NIDA — currently completely unprotected'],
+  ];
+
+  return (
+    <Stack gap={24} style={{ padding: 24 }}>
+
+      {/* Header */}
+      <Stack gap={6}>
+        <H1>Architecture Summary: How the DSE Digital Platform Works End-to-End</H1>
+        <Text tone="secondary">
+          A senior-level narrative for management and engineering teams — covering architecture design, high availability,
+          business value, technical depth, maturity assessment, and closing statement.
+          Suitable for presentation speech and board-level technical briefings.
+        </Text>
+      </Stack>
+
+      <Divider />
+
+      {/* 1. Executive Summary */}
+      <Stack gap={12}>
+        <H2>1. Executive Summary</H2>
+        <Text>
+          The DSE Digital Trading Platform is a cloud-native, microservices-based digital infrastructure that powers the full
+          operational lifecycle of the Dar es Salaam Stock Exchange. It is not a single application — it is an ecosystem of
+          18 independently deployable backend services, 6 frontend portals, a shared integration layer, and a supporting
+          infrastructure platform, all working together to deliver digital capital market services to investors, brokers,
+          issuers, administrators, and exchange operators.
+        </Text>
+        <Text>
+          The platform covers every major business capability: investor registration and KYC through Onboarding, secondary
+          market order management through OMS and FIX Middleware, IPO and rights issue capital market operations, GePG
+          payment integration, real-time investor portfolio tracking through Holdings, multi-channel notifications,
+          platform administration, reconciliation, reporting, and identity and access management through IAM.
+        </Text>
+        <Text>
+          Architecturally, the platform is designed not just for functionality but for enterprise-grade production operations.
+          It is built on RKE2 Kubernetes, secured with IAM-based OAuth2 JWT authentication and Linkerd service mesh mTLS,
+          deployed via a fully automated Jenkins/Gitea/Harbor/Helm CI/CD pipeline with human approval gates, monitored
+          through ELK, Prometheus, Grafana, and Alertmanager, and supported by Apache Kafka for asynchronous event-driven
+          communication, PostgreSQL for per-service persistence, Redis for operational state and caching, and Longhorn
+          for Kubernetes-native persistent storage.
+        </Text>
+        <Text>
+          There are clear strengths already in production — and there are specific areas that need confirmation and
+          strengthening before the platform can be considered fully production-mature for a licensed financial exchange.
+          Both are addressed in this summary.
+        </Text>
+      </Stack>
+
+      <Divider />
+
+      {/* 2. Presenter Speech */}
+      <Stack gap={16}>
+        <H2>2. How It All Works — Presenter Speech</H2>
+        <Callout tone="info" title="Presenter Note">
+          The following is written as natural spoken language for a senior developer, solution architect, or CTO
+          presenting this architecture to a mixed management and technical audience.
+        </Callout>
+
+        <Card>
+          <CardHeader>The Journey of a Request — From Investor to Exchange</CardHeader>
+          <CardBody>
+            <Stack gap={10}>
+              <Text size="small">
+                Let me walk you through how this platform actually works — from the moment an investor opens a browser or
+                mobile app, all the way through to an order being executed on the Dar es Salaam Stock Exchange.
+              </Text>
+              <Text size="small">
+                A user starts by opening one of our frontend portals — the investor portal, the admin dashboard, the IPO
+                interface, or the rights issue portal. These are all modern web applications built with Next.js or React.
+                But here is something important about how they are designed: the browser never communicates directly with
+                our backend services. Instead, it communicates with a Backend-for-Frontend layer — a BFF — which is either
+                a Next.js route handler or an nginx proxy that lives inside the same frontend application. This means
+                authentication cookies are httpOnly, they never touch browser JavaScript, and there is no cross-origin
+                complexity. The browser calls same-origin paths. The BFF handles the rest.
+              </Text>
+              <Text size="small">
+                Once the BFF forwards a request toward the backend, it travels through an external nginx load balancer
+                that sits on dedicated VMs in front of our Kubernetes cluster. This load balancer distributes traffic
+                across all healthy worker nodes. Inside the cluster, RKE2 Ingress NGINX picks up the request and routes
+                it based on the hostname and path to the correct service pod. But before any application logic runs,
+                every byte of traffic between pods is encrypted by Linkerd — our service mesh — using mutual TLS. No
+                application code changes were needed for this. Linkerd's sidecar proxy handles it transparently.
+              </Text>
+              <Text size="small">
+                Most API calls first hit the API Gateway. The Gateway is not a passive reverse proxy. It uses Apache Camel
+                under the hood to look up dynamic routing rules stored in Redis — and backed by PostgreSQL. It enforces
+                JWT validation, rate limiting, and audit logging on every request. It knows which upstream service to
+                forward to, and it propagates correlation IDs throughout the call chain so every log entry across every
+                service can be traced back to the original request.
+              </Text>
+              <Text size="small">
+                Authentication is centralized. IAM is our sole OAuth2 Authorization Server — built on Spring Authorization
+                Server. When you log in, IAM issues a JWT that carries your identity, your permissions, and your broker
+                context as custom claims. Every backend service validates this JWT against IAM's public key via a JWKS
+                endpoint. No service manages its own authentication. There is one source of truth.
+              </Text>
+              <Text size="small">
+                Behind the Gateway, requests reach their target services. Trading Core sits at the center of the platform —
+                it is our shared reference data and validation hub. It knows every security listed on the exchange, every
+                broker, every investor CIF-to-investorId mapping, every order validation rule, and every allowed order
+                state transition. All other services consult Trading Core rather than duplicating this knowledge.
+              </Text>
+              <Text size="small">
+                The domain services handle specific business capabilities. OMS manages the full investor and broker order
+                lifecycle. FIX Middleware translates digital orders into the FIX protocol and submits them to the STT
+                exchange. When the exchange acknowledges, partially fills, or rejects an order, FIX Middleware captures
+                that execution report and publishes it as an event on Apache Kafka. OMS picks it up and updates the order
+                status. Holdings picks it up and updates the investor's portfolio. This is fully asynchronous — no service
+                calls another service directly for execution results. Each service publishes what it knows. Others subscribe
+                and act. This is what makes the order pipeline resilient and independently scalable.
+              </Text>
+              <Text size="small">
+                The same pattern applies to payments. When an investor needs to pay for an IPO subscription or a rights
+                issue, the service publishes a bill request to Kafka. GePG picks it up, calls the Tanzania government
+                payment gateway, receives a control number, and publishes it back. The original service updates the
+                investor's record. No direct synchronous coupling between services.
+              </Text>
+              <Text size="small">
+                All of this is stored in PostgreSQL. Each service owns its own database — there are 19 separate databases
+                across 2 production PostgreSQL VMs. No service can read another service's database directly. Schema changes
+                are managed through Flyway migrations that are tracked in version control, reviewed in pull requests, and
+                applied automatically on startup. For regulated services — IAM, Gateway, OMS, FIX Middleware, and Broker
+                Service — there are separate audit databases with immutable write-only records of every significant
+                operation.
+              </Text>
+              <Text size="small">
+                Redis supports the operational side: gateway rate limiting, cached market state, cached order validation
+                matrices, and OMS dispatch control gates. Longhorn provides Kubernetes-native persistent block storage
+                for stateful workloads. SQL Server connects to legacy MTP data for reconciliation.
+              </Text>
+              <Text size="small">
+                Observability is built into the platform. Every service logs structured output that Filebeat collects and
+                forwards to a load-balanced Logstash pair and into a 2-node Elasticsearch cluster. Kibana gives the
+                operations team log search and dashboards. Prometheus scrapes metrics from every Spring Boot service and
+                every VM via Node Exporter. Grafana visualizes the metrics. Alertmanager fires alerts to Slack and email
+                when thresholds are breached. AKHQ provides Kafka topic and consumer group visibility.
+              </Text>
+              <Text size="small">
+                Finally — deployment. Every code change goes through Gitea. Branch governance enforces that code flows
+                from development to UAT to production in order — no shortcuts. Jenkins builds the Docker image, pushes it
+                to Harbor, signs it with Cosign, and waits for a human approver before deploying to UAT or production.
+                The deploy pipeline verifies the Cosign signature before every Helm upgrade. If a deployment fails health
+                checks, Helm rolls back automatically. Notifications go to Slack. The team always knows what was deployed,
+                when, by whom, and whether it succeeded.
+              </Text>
+              <Text size="small" weight="semibold">
+                That is the DSE Digital Platform. Layered by design. Secured by default. Observable end-to-end. And built
+                to grow with the exchange.
+              </Text>
+            </Stack>
+          </CardBody>
+        </Card>
+      </Stack>
+
+      <Divider />
+
+      {/* 3. High Availability */}
+      <Stack gap={16}>
+        <H2>3. High Availability Model</H2>
+        <Text tone="secondary">
+          How production resilience is configured across application services and supporting infrastructure.
+          Confirmed items are stated as facts. Unconfirmed items are clearly marked with a recommendation.
+        </Text>
+
+        <Table
+          headers={['Component', 'HA Design', 'Status / Recommendation']}
+          rows={haRows}
+          striped
+          stickyHeader
+        />
+
+        <Grid columns={2} gap={12}>
+          <Callout tone="info" title="Key HA Principle — Application Layer">
+            Kubernetes provides self-healing for application pods automatically. Pod failure, node failure, and resource
+            exhaustion are handled by the scheduler. The team's job is to set the right replica counts, configure probes
+            correctly, and set resource requests/limits based on measured load — not default guesses.
+          </Callout>
+          <Callout tone="warning" title="Key HA Gap — Infrastructure Layer">
+            The most significant HA gaps are at the infrastructure layer: Redis without confirmed Sentinel/Cluster,
+            PostgreSQL without confirmed streaming replication and automated failover, and Harbor as a single VM.
+            These must be resolved before declaring the platform production-ready for a licensed exchange.
+          </Callout>
+        </Grid>
+      </Stack>
+
+      <Divider />
+
+      {/* 4. Technical Depth */}
+      <Stack gap={16}>
+        <H2>4. Technical Depth</H2>
+        <Text tone="secondary">
+          For engineers — a structured walkthrough of the key architectural decisions and how they compose into a
+          coherent, production-capable system.
+        </Text>
+
+        <Grid columns={2} gap={12}>
+          <Card>
+            <CardHeader>Separation of Concerns</CardHeader>
+            <CardBody>
+              <Stack gap={6}>
+                <Text size="small">Each layer has a single, clear responsibility. The BFF handles browser-to-backend translation and cookie management. The Gateway handles routing, rate limiting, and JWT enforcement. Platform services (IAM, Trading Core) handle cross-cutting concerns. Domain services own specific business capabilities and their data. Kafka decouples producers from consumers. No layer reaches into another layer's internal state.</Text>
+              </Stack>
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader>Service Ownership and Independent Deployment</CardHeader>
+            <CardBody>
+              <Stack gap={6}>
+                <Text size="small">Each of the 18 backend services owns its own database, its own Flyway migration history, its own Kafka consumer group, and its own Helm release. A change to IPO does not require a coordinated release with OMS. Services are independently deployable, independently testable, and independently scalable. This is the core operational benefit of microservices — achieved correctly here.</Text>
+              </Stack>
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader>OAuth2 JWT Security Model</CardHeader>
+            <CardBody>
+              <Stack gap={6}>
+                <Text size="small">IAM issues signed JWTs with custom claims: customerNo (CIF), permissions[], roles[], brokerCode. Every service validates tokens against IAM's JWKS endpoint. Two evaluation paths: Spring hasAuthority() for gateway-level checks (PERM_ prefixed), and @PreAuthorize hasPermission() for service-level checks (raw format). trading-core-security auto-wires both converters via the shared starter — no per-service security wiring needed.</Text>
+              </Stack>
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader>Same-Origin BFF Pattern</CardHeader>
+            <CardBody>
+              <Stack gap={6}>
+                <Text size="small">Browser JavaScript never has direct access to backend service URLs or authentication tokens. Next.js Route Handlers and nginx upstreams proxy all calls server-side, attaching cookies automatically. This eliminates CORS complexity and XSS token theft for all apps that implement it correctly. ipo-ui and fix-middleware-ui are confirmed exceptions that still use localStorage JWT — a confirmed gap requiring remediation.</Text>
+              </Stack>
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader>Kafka Integration Pattern</CardHeader>
+            <CardBody>
+              <Stack gap={6}>
+                <Text size="small">Services communicate asynchronously via named Kafka topics. Producers publish events when something happens (order submitted, execution received, payment confirmed, KYC completed). Consumers subscribe and react independently. No direct service-to-service calls for event-driven workflows. Consumer groups allow horizontal scaling of consumers. Dead Letter Topics (DLT) allow failed messages to be isolated and retried without blocking the main topic flow.</Text>
+              </Stack>
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader>Failure Scenarios and Expected Behavior</CardHeader>
+            <CardBody>
+              <Stack gap={6}>
+                <Text size="small" weight="semibold">Pod failure:</Text>
+                <Text size="small">Kubernetes restarts or reschedules automatically. With ≥2 replicas, no downtime.</Text>
+                <Text size="small" weight="semibold">Worker node failure:</Text>
+                <Text size="small">Pods rescheduled to healthy workers. With anti-affinity rules, replicas were already spread.</Text>
+                <Text size="small" weight="semibold">Kafka broker failure:</Text>
+                <Text size="small">With replication factor 3 and min ISR 2, remaining 2 brokers continue serving all partitions. Consumer groups rebalance automatically.</Text>
+                <Text size="small" weight="semibold">Redis failure (single VM — current risk):</Text>
+                <Text size="small">Rate limiting, token cache, market state, and OMS gates degrade simultaneously. With Sentinel, failover is automated in ~30 seconds.</Text>
+                <Text size="small" weight="semibold">PostgreSQL primary failure (current risk):</Text>
+                <Text size="small">All services on that node become unavailable until manual intervention. With Patroni, failover is automatic.</Text>
+                <Text size="small" weight="semibold">Harbor outage:</Text>
+                <Text size="small">Existing pods continue running (images already pulled). New deployments and rollbacks fail. Pre-pulled image cache on nodes provides a short buffer.</Text>
+              </Stack>
+            </CardBody>
+          </Card>
+        </Grid>
+      </Stack>
+
+      <Divider />
+
+      {/* 5. Business Value */}
+      <Stack gap={16}>
+        <H2>5. Business Value</H2>
+        <Text tone="secondary">
+          Why this architecture directly supports DSE's strategic and operational objectives.
+        </Text>
+        <Grid columns={3} gap={12}>
+          {[
+            {
+              title: 'Faster Delivery of Digital Products',
+              body: 'Independent services can be built, tested, and deployed without coordinating a monolithic release. New capital market products — such as a new subscription type or a new payment channel — can be added as a new service or a change to a single service, without touching the rest of the platform.',
+            },
+            {
+              title: 'Scalability on Demand',
+              body: 'Individual services can be scaled horizontally without scaling the entire platform. During IPO subscription peaks, the IPO and GePG services can be scaled independently. During high trading volumes, OMS and FIX Middleware can handle more load without affecting Onboarding or Reporting.',
+            },
+            {
+              title: 'Security and Regulatory Compliance',
+              body: 'Centralized IAM with RBAC, JWT-based authorization, immutable audit databases, Cosign image signing, Linkerd mTLS, and human deployment approval gates provide the security and auditability controls required by a licensed securities exchange and financial regulator.',
+            },
+            {
+              title: 'Operational Visibility',
+              body: 'ELK, Prometheus, Grafana, Alertmanager, and AKHQ give the operations team real-time visibility into logs, metrics, Kafka consumer lag, and system health across all services and VMs. When something goes wrong, the team can diagnose it quickly rather than guessing in the dark.',
+            },
+            {
+              title: 'Ecosystem Integration',
+              body: 'The platform is designed to integrate with external systems via well-defined interfaces: FIX protocol for STT/ATS exchange connectivity, GePG API for Tanzania government payments, NIDA SOAP for national ID verification, Microsoft Graph for email, and Infobip for SMS. New integrations can be added as new services without disrupting existing ones.',
+            },
+            {
+              title: 'Controlled, Safer Releases',
+              body: 'Branch governance, human approval gates, Cosign verification, automatic rollback, and environment promotion (dev → UAT → prod) ensure that what reaches production has been reviewed, approved, signed, and tested. This is not just good engineering — it is a business risk control for a regulated financial market infrastructure.',
+            },
+          ].map((c) => (
+            <Card key={c.title}>
+              <CardHeader>{c.title}</CardHeader>
+              <CardBody>
+                <Text size="small">{c.body}</Text>
+              </CardBody>
+            </Card>
+          ))}
+        </Grid>
+      </Stack>
+
+      <Divider />
+
+      {/* 6. Architecture Maturity */}
+      <Stack gap={16}>
+        <H2>6. Architecture Maturity Assessment</H2>
+
+        <H2>What Is Already Strong</H2>
+        <Grid columns={2} gap={8}>
+          {strengthItems.map((s) => (
+            <Callout key={s} tone="success">{s}</Callout>
+          ))}
+        </Grid>
+
+        <H2>What Needs Confirmation or Strengthening</H2>
+        <Table
+          headers={['Area', 'Recommended Action']}
+          rows={gapItems}
+          rowTone={gapItems.map((_, i) => (i < 4 ? 'danger' : 'warning') as 'danger' | 'warning')}
+          striped
+        />
+      </Stack>
+
+      <Divider />
+
+      {/* 7. Closing Statement */}
+      <Stack gap={12}>
+        <H2>7. Closing Statement</H2>
+        <Callout tone="success" title="The DSE Digital Platform — Built for Growth">
+          What we have built at DSE is not simply a collection of microservices. It is a digital market infrastructure
+          foundation — a platform engineered to support the full spectrum of capital market operations today, and to scale
+          into tomorrow's demands without architectural rework.
+
+          The layered design means each capability is independently owned, independently deployable, and independently
+          scalable. The event-driven core means complex, multi-step business workflows — from order submission to exchange
+          execution to portfolio update — happen reliably and asynchronously, without tight coupling between teams or
+          systems. The security model means every access is authorized, every deployment is verified, and every regulated
+          operation is permanently audited.
+
+          What remains is not a redesign. It is a focused maturity program: confirming and hardening the infrastructure
+          HA layer, completing the security coverage gaps, adding distributed tracing, and establishing disaster recovery
+          runbooks. These are well-understood, executable improvements on a solid foundation.
+
+          When complete, the DSE Digital Platform will be a reference-grade, enterprise-class capital market ecosystem —
+          capable of supporting growing investor participation, expanding product offerings, integration with regional
+          and international market infrastructure, and the operational resilience expected of a licensed national exchange.
+
+          This is not where the platform ends. This is where it matures.
+        </Callout>
+      </Stack>
+
+    </Stack>
+  );
+}
+
 // ── Root Component ────────────────────────────────────────────────────────────
 const TABS = [
   'Overview', 'Capabilities', 'Services', 'Architecture',
   'Request Flow', 'Auth Flow', 'Kafka Flow', 'Databases',
   'Infrastructure', 'CI/CD', 'Observability', 'Security',
-  'Strengths', 'Risks', 'Recommendations', 'Roadmap',
+  'Strengths', 'Risks', 'Recommendations', 'Roadmap', 'Summary',
 ];
 
 export default function DSEArchitecturePresentation() {
@@ -1290,6 +1728,7 @@ export default function DSEArchitecturePresentation() {
     <TabRisks key="risks" />,
     <TabRecommendations key="recommendations" />,
     <TabRoadmap key="roadmap" />,
+    <TabSummary key="summary" />,
   ];
 
   return (
